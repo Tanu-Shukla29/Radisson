@@ -1,0 +1,129 @@
+// Radisson Capstone - Power Query (M) scripts
+// Styled to match power_query_scripts.txt (Folder.Files, Encoding=1252, Classic PQ step naming)
+
+// ===================== Query: Bookings =====================
+let
+    Source = Folder.Files("C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project"),
+    #"bookings csv1" = Source{[#"Folder Path"="C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project\",Name="bookings.csv"]}[Content],
+    #"Imported CSV" = Csv.Document(#"bookings csv1",[Delimiter=",", Columns=13, Encoding=1252, QuoteStyle=QuoteStyle.None]),
+    #"Promoted Headers" = Table.PromoteHeaders(#"Imported CSV", [PromoteAllScalars=true]),
+    #"Removed Duplicates" = Table.Distinct(#"Promoted Headers", {"booking_id"}),
+    #"Changed Type" = Table.TransformColumnTypes(#"Removed Duplicates",{{"booking_id", type text}, {"property_id", Int64.Type}, {"booking_date", type date}, {"check_in_date", type date}, {"checkout_date", type date}, {"no_guests", Int64.Type}, {"room_category", type text}, {"booking_platform", type text}, {"ratings_given", Int64.Type}, {"booking_status", type text}, {"revenue_generated", Int64.Type}, {"revenue_realized", Int64.Type}, {"cancellation_date", type date}}),
+    #"Added Custom2" = Table.AddColumn(#"Changed Type", "valid_booking", each [booking_date] <= [check_in_date]),
+    #"Filtered Rows" = Table.SelectRows(#"Added Custom2", each ([valid_booking] = true)),
+    #"Removed Columns" = Table.RemoveColumns(#"Filtered Rows",{"valid_booking"}),
+    #"Added Custom3" = Table.AddColumn(#"Removed Columns", "valid_stay", each [check_in_date] < [checkout_date]),
+    #"Filtered Rows1" = Table.SelectRows(#"Added Custom3", each ([valid_stay] = true)),
+    #"Removed Columns1" = Table.RemoveColumns(#"Filtered Rows1",{"valid_stay"}),
+    #"Added Custom4" = Table.AddColumn(#"Removed Columns1", "clean_revenue_realized", each if [revenue_realized] = [revenue_generated] * 10 then [revenue_realized] / 10 else [revenue_realized]),
+    #"Removed Columns2" = Table.RemoveColumns(#"Added Custom4",{"revenue_realized"}),
+    #"Reordered Columns" = Table.ReorderColumns(#"Removed Columns2",{"booking_id", "property_id", "booking_date", "check_in_date", "checkout_date", "no_guests", "room_category", "booking_platform", "ratings_given", "booking_status", "revenue_generated", "clean_revenue_realized", "cancellation_date"}),
+    #"Renamed Columns" = Table.RenameColumns(#"Reordered Columns",{{"clean_revenue_realized", "revenue_realized"}}),
+    #"Changed Type with Locale" = Table.TransformColumnTypes(#"Renamed Columns", {{"revenue_realized", Currency.Type}}, "en-IN"),
+    #"Changed Type with Locale1" = Table.TransformColumnTypes(#"Changed Type with Locale", {{"revenue_generated", Currency.Type}}, "en-IN"),
+    #"Capitalized Each Word" = Table.TransformColumns(#"Changed Type with Locale1",{{"booking_platform", Text.Proper, type text}}),
+    #"Trimmed Text" = Table.TransformColumns(#"Capitalized Each Word",{{"booking_platform", Text.Trim, type text}}),
+    #"Replaced Value" = Table.ReplaceValue(#"Trimmed Text","Mmt","Makemytrip",Replacer.ReplaceText,{"booking_platform"}),
+    #"Replaced Value1" = Table.ReplaceValue(#"Replaced Value","Booking.Com","Booking.com",Replacer.ReplaceText,{"booking_platform"}),
+    #"Replaced Value2" = Table.ReplaceValue(#"Replaced Value1",0,null,Replacer.ReplaceValue,{"ratings_given"}),
+    #"Replaced Value3" = Table.ReplaceValue(#"Replaced Value2",6,null,Replacer.ReplaceValue,{"ratings_given"}),
+    #"Replaced Value4" = Table.ReplaceValue(#"Replaced Value3",0,null,Replacer.ReplaceValue,{"no_guests"}),
+    #"Added Custom" = Table.AddColumn(#"Replaced Value4", "Lead_time", each Duration.Days([check_in_date] - [booking_date])),
+    #"Added Custom1" = Table.AddColumn(#"Added Custom", "Length_of_stay", each Duration.Days([checkout_date] - [check_in_date])),
+    #"Changed Type1" = Table.TransformColumnTypes(#"Added Custom1",{{"Lead_time", Int64.Type}, {"Length_of_stay", Int64.Type}})
+in
+    #"Changed Type1"
+
+// ===================== Query: first_checkin =====================
+let
+    Source = Bookings,
+    #"Removed Columns" = Table.RemoveColumns(Source,{"booking_id", "booking_date", "checkout_date", "no_guests", "room_category", "booking_platform", "ratings_given", "revenue_generated", "revenue_realized", "cancellation_date", "Length_of_stay", "Lead_time"}),
+    #"Filtered Rows" = Table.SelectRows(#"Removed Columns", each ([booking_status] <> "Cancelled")),
+    #"Grouped Rows" = Table.Group(#"Filtered Rows", {"property_id"}, {{"first_checkin_date", each List.Min([check_in_date]), type nullable date}})
+in
+    #"Grouped Rows"
+
+// ===================== Query: hotels =====================
+let
+    Source = Folder.Files("C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project"),
+    #"hotels csv1" = Source{[#"Folder Path"="C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project\",Name="hotels.csv"]}[Content],
+    #"Imported CSV" = Csv.Document(#"hotels csv1",[Delimiter=",", Columns=4, Encoding=1252, QuoteStyle=QuoteStyle.None]),
+    #"Promoted Headers" = Table.PromoteHeaders(#"Imported CSV", [PromoteAllScalars=true]),
+    #"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers",{{"property_id", Int64.Type}, {"property_name", type text}, {"category", type text}, {"city", type text}}),
+    #"Replaced Value" = Table.ReplaceValue(#"Changed Type","Bangalore","Bengaluru",Replacer.ReplaceText,{"city"}),
+    #"Merged Queries" = Table.NestedJoin(#"Replaced Value", {"property_id"}, first_checkin, {"property_id"}, "first_checkin", JoinKind.LeftOuter),
+    #"Expanded first_checkin" = Table.ExpandTableColumn(#"Merged Queries", "first_checkin", {"first_checkin_date"}, {"first_checkin_date"}),
+    #"Added Custom" = Table.AddColumn(#"Expanded first_checkin", "property_status", each if [first_checkin_date] = #date(2024, 4, 1) then "Existing Hotel" else "New Opening"),
+    #"Changed Type1" = Table.TransformColumnTypes(#"Added Custom",{{"property_status", type text}}),
+    #"Added Conditional Column" = Table.AddColumn(#"Changed Type1", "leisure_type", each if [category] <> "Leisure" then "Not Applicable" else if [city] = "Jaipur" then "Heritage" else if [city] = "Udaipur" then "Heritage" else if [city] = "Goa" then "Beach" else if [city] = "Agra" then "Heritage" else if [city] = "Varanasi" then "Heritage" else if [city] = "Mamallapuram" then "Beach" else if [city] = "Shimla" then "Hill Station" else if [city] = "Amritsar" then "Heritage" else if [city] = "Jim Corbett" then "Hill Station" else null),
+    #"Reordered Columns" = Table.ReorderColumns(#"Added Conditional Column",{"property_id", "property_name", "category", "leisure_type", "city", "first_checkin_date", "property_status"}),
+    #"Changed Type2" = Table.TransformColumnTypes(#"Reordered Columns",{{"leisure_type", type text}})
+in
+    #"Changed Type2"
+
+// ===================== Query: Rooms =====================
+let
+    Source = Folder.Files("C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project"),
+    #"rooms csv1" = Source{[#"Folder Path"="C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project\",Name="rooms.csv"]}[Content],
+    #"Imported CSV" = Csv.Document(#"rooms csv1",[Delimiter=",", Columns=2, Encoding=1252, QuoteStyle=QuoteStyle.None]),
+    #"Changed Type" = Table.TransformColumnTypes(#"Imported CSV",{{"Column1", type text}, {"Column2", type text}}),
+    #"Promoted Headers" = Table.PromoteHeaders(#"Changed Type", [PromoteAllScalars=true]),
+    #"Changed Type1" = Table.TransformColumnTypes(#"Promoted Headers",{{"room_id", type text}, {"room_class", type text}})
+in
+    #"Changed Type1"
+
+// ===================== Query: Occupancy =====================
+let
+    Source = Folder.Files("C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project"),
+    #"occupancy csv1" = Source{[#"Folder Path"="C:\Users\Administrator\Desktop\B.A. WsCube\Radisson Project\",Name="occupancy.csv"]}[Content],
+    #"Imported CSV" = Csv.Document(#"occupancy csv1",[Delimiter=",", Columns=5, Encoding=1252, QuoteStyle=QuoteStyle.None]),
+    #"Promoted Headers" = Table.PromoteHeaders(#"Imported CSV", [PromoteAllScalars=true]),
+    #"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers",{{"property_id", Int64.Type}, {"room_category", type text}, {"rooms_sold", Int64.Type}, {"capacity", Int64.Type}}),
+    #"Changed Type with Locale" = Table.TransformColumnTypes(#"Changed Type", {{"date", type date}}, "en-GB"),
+    #"Replaced Value" = Table.ReplaceValue(#"Changed Type with Locale","rt1","RT1",Replacer.ReplaceText,{"room_category"}),
+    #"Replaced Value1" = Table.ReplaceValue(#"Replaced Value","rt2","RT2",Replacer.ReplaceText,{"room_category"}),
+    #"Replaced Value2" = Table.ReplaceValue(#"Replaced Value1","rt3","RT3",Replacer.ReplaceText,{"room_category"}),
+    #"Replaced Value3" = Table.ReplaceValue(#"Replaced Value2","rt4","RT4",Replacer.ReplaceText,{"room_category"}),
+    #"Sorted Rows" = Table.Sort(#"Replaced Value3",{{"property_id", Order.Ascending}, {"room_category", Order.Ascending}, {"date", Order.Ascending}}),
+    #"Filled Down" = Table.FillDown(#"Sorted Rows",{"capacity"}),
+    #"Filled Up" = Table.FillUp(#"Filled Down",{"capacity"}),
+    #"Added Custom" = Table.AddColumn(#"Filled Up", "rooms_vacant", each [capacity]-[rooms_sold]),
+    #"Added Custom1" = Table.AddColumn(#"Added Custom", "Occupancy%", each [rooms_sold]/[capacity]),
+    #"Changed Type1" = Table.TransformColumnTypes(#"Added Custom1",{{"Occupancy%", Percentage.Type}}),
+    #"Added Custom2" = Table.AddColumn(#"Changed Type1", "Vacant%", each [rooms_vacant]/[capacity]),
+    #"Changed Type2" = Table.TransformColumnTypes(#"Added Custom2",{{"Vacant%", Percentage.Type}, {"rooms_vacant", Int64.Type}}),
+    #"Added Custom3" = Table.AddColumn(#"Changed Type2", "day_type", each if Date.DayOfWeek([date], Day.Monday) = 4 or Date.DayOfWeek([date], Day.Monday) = 5 then "Weekend" else "Weekday"),
+    #"Inserted Day Name" = Table.AddColumn(#"Added Custom3", "day_name", each Date.DayOfWeekName([date]), type text),
+    #"Inserted Month" = Table.AddColumn(#"Inserted Day Name", "Month", each Date.Month([date]), Int64.Type),
+    #"Inserted Month Name" = Table.AddColumn(#"Inserted Month", "Month Name", each Date.MonthName([date]), type text),
+    #"Added Conditional Column" = Table.AddColumn(#"Inserted Month Name", "fiscal_quarter", each if [Month] >= 10 then 3 else if [Month] >= 7 then 2 else if [Month] >= 4 then 1 else 4),
+    #"Changed Type3" = Table.TransformColumnTypes(#"Added Conditional Column",{{"fiscal_quarter", Int64.Type}}),
+    #"Added Custom4" = Table.AddColumn(#"Changed Type3", "fiscal_year", each if Date.Month([date]) >= 4 then "FY" & Text.End(Number.ToText(Date.Year([date]) + 1), 2) else "FY" & Text.End(Number.ToText(Date.Year([date])), 2)),
+    #"Changed Type4" = Table.TransformColumnTypes(#"Added Custom4",{{"fiscal_year", type text}}),
+    #"Merged Queries" = Table.NestedJoin(#"Changed Type4", {"property_id"}, hotels, {"property_id"}, "hotels", JoinKind.LeftOuter),
+    #"Expanded hotels" = Table.ExpandTableColumn(#"Merged Queries", "hotels", {"property_name", "category", "city", "leisure_type", "property_status"}, {"property_name", "category", "city", "leisure_type", "property_status"}),
+    #"Merged Queries1" = Table.NestedJoin(#"Expanded hotels", {"room_category"}, Rooms, {"room_id"}, "Rooms", JoinKind.LeftOuter),
+    #"Expanded Rooms" = Table.ExpandTableColumn(#"Merged Queries1", "Rooms", {"room_class"}, {"room_class"})
+in
+    #"Expanded Rooms"
+
+// ===================== Query: Data_Quality_Log =====================
+let
+    Source = #table(
+        {"table", "column", "issue", "rows_affected", "fix_applied"},
+        {
+            {"hotels", "city", "Bengaluru spelled two ways (Bangalore vs Bengaluru)", 1, "Replaced Bangalore with Bengaluru"},
+            {"occupancy", "date", "Stored as text (dd-mmm-yy) instead of Date", 67760, "Changed Type with Locale (en-GB)"},
+            {"occupancy", "room_category", "Lowercase room codes (rt1-rt4)", 150, "Replaced rt1-rt4 with RT1-RT4"},
+            {"occupancy", "capacity", "Blank capacity values", 30, "Sorted by property/room/date, Filled Down and Filled Up"},
+            {"bookings", "booking_id", "Exact duplicate booking rows", 350, "Removed Duplicates on booking_id"},
+            {"bookings", "booking_platform", "Inconsistent casing and MMT abbreviation", 1601, "Trimmed, Proper-cased, replaced Mmt and Booking.Com"},
+            {"bookings", "no_guests", "Zero guests recorded", 120, "Replaced 0 with null"},
+            {"bookings", "booking_date", "booking_date after check_in_date", 140, "Filtered valid_booking = true"},
+            {"bookings", "checkout_date", "checkout_date <= check_in_date", 90, "Filtered valid_stay = true"},
+            {"bookings", "revenue_realized", "10x revenue_generated spike", 70, "Divided by 10 when equal to revenue_generated * 10"},
+            {"bookings", "ratings_given", "Ratings outside 1-5 scale (0 or 6)", 60, "Replaced 0 and 6 with null"}
+        }
+    )
+in
+    Source
